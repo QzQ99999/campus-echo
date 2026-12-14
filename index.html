@@ -35,9 +35,10 @@ textarea{resize:vertical;min-height:92px}input[type=checkbox],input[type=radio]{
 .empty{text-align:center;padding:36px 12px;align-items:center;gap:8px}.empty .badgeIcon{width:54px;height:54px;margin-bottom:6px}
 @media(hover:hover){button.item:hover,.text:hover,.iconbtn:hover{color:var(--accent)}.iconbtn:hover,.chip:not(.on):hover,.btn.ghost:hover{background:var(--soft)}.btn:not(:disabled):hover{box-shadow:inset 0 0 0 90px #06423310}.btn:not(.ghost,.alt,:disabled):hover{background:#056b5a}}
 /* Map, markers and instruments */
-#map{position:absolute;inset:0 calc(var(--side) + var(--gap)) 0 0;user-select:none;--edge:clamp(22px,2.35vw,46px);overflow:hidden}
+/* 地图控件和标记留在侧栏左边，只有底层画布延伸到侧栏背后。 */
+#map{position:absolute;inset:0 calc(var(--side) + var(--gap)) 0 0;user-select:none;--edge:clamp(22px,2.35vw,46px);overflow:visible;isolation:isolate}
 #scene,#pins{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none}
-#scene{cursor:grab;filter:drop-shadow(0 15px 13px #24463833)}#scene.dragging{cursor:grabbing}
+#scene{right:auto;width:100vw;cursor:grab;filter:drop-shadow(0 15px 13px #24463833)}#scene.dragging{cursor:grabbing}
 #pins{pointer-events:none;overflow:hidden}#pins button{position:absolute;top:0;left:0;pointer-events:auto;will-change:transform}
 .float,.mapHead,#tools,#zones,#legend,.mapfoot{position:absolute}
 .float{background:#fffefbf5;box-shadow:var(--shade);border:1px solid #fffe;border-radius:16px;backdrop-filter:blur(14px)}
@@ -5186,7 +5187,7 @@ function render(F){
  const p=mainProgram;
  gl.viewport(0,0,scene.width,scene.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  gl.useProgram(p);
- gl.uniformMatrix4fv(uniform(p,'camera'),false,F.m);
+ gl.uniformMatrix4fv(uniform(p,'camera'),false,canvasProjection(F.m));
  gl.uniform3fv(uniform(p,'viewer'),F.f);gl.uniform3fv(uniform(p,'eye'),F.t);gl.uniform1f(uniform(p,'persp'),F.k);
  gl.uniform1i(uniform(p,'greenery'),showTrees);gl.uniform1i(uniform(p,'shadows'),lights);
  drawObjects(p)
@@ -5433,11 +5434,23 @@ function projectPair(F){
  for(const arc of arcs)arc.setAttribute('d',path)
 }
 const showLayers=on=>$('#layerBox').hidden=!on;
+// W 是未被面板遮住的宽度，投影、拾取、设备定位都以这一区域为准。
+let canvasWidth=1;
+function canvasProjection(m){
+ const q=W/canvasWidth;
+ if(q===1)return m;
+ // 左边缘不移动，把原裁剪坐标映到全宽画布左侧，同时保留透视除法。
+ // x' = q*x + (q-1)*w，右边新增的画面与左侧使用同一相机和像素比例。
+ const view=m.slice();
+ for(let i=0;i<16;i+=4)view[i]=q*m[i]+(q-1)*m[i+3];
+ return view
+}
 function resize(){
  const r=mapEl.getBoundingClientRect();
  boxLeft=r.left;boxTop=r.top;W=Math.max(1,r.width);H=Math.max(1,r.height);
- pr=min(max(devicePixelRatio,1.22),1.85,sqrt(3600000/(W*H)));
- scene.width=round(W*pr);scene.height=round(H*pr)
+ canvasWidth=Math.max(1,scene.getBoundingClientRect().width);
+ pr=min(max(devicePixelRatio,1.22),1.85,sqrt(3600000/(canvasWidth*H)));
+ scene.width=round(canvasWidth*pr);scene.height=round(H*pr)
 }
 function preset(i){
  let [,x,y,a,e,w,h]=places[i];
@@ -5582,7 +5595,7 @@ function bind(){
   if(vec){e.preventDefault();cancel();shift(...vec)}
  });
  let resizeFrame=0;
- new ResizeObserver(()=>{
+ const viewportObserver=new ResizeObserver(()=>{
   cancelAnimationFrame(resizeFrame);
   resizeFrame=requestAnimationFrame(()=>{
    if(!loaded||document.body.classList.contains('resizing'))return;
@@ -5595,7 +5608,9 @@ function bind(){
    else{cam.s*=W/old;limits(cam)}
    updateUI();repaint()
   })
- }).observe(mapEl);
+ });
+ viewportObserver.observe(mapEl);
+ viewportObserver.observe(scene);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)repaint()});
  updateUI()
 }
